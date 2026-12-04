@@ -159,11 +159,12 @@ def bump_version(new):
             fail("版本号不合法：%s\n  规则：%s" % (why, _ver_desc()))
     p = os.path.join(ROOT, "SKILL.md")
     txt = open(p, encoding="utf-8").read()
-    if re.search(r"^version:", txt, re.M):
-        txt = re.sub(r"^version:.*$", "version: " + new, txt, count=1, flags=re.M)
+    if re.search(r"^[ \t]*version:", txt, re.M):
+        txt = re.sub(r"^([ \t]*version:).*$", lambda m: m[1] + " " + new, txt, count=1, flags=re.M)
     else:
-        txt = txt.replace("agent_created: true",
-                          "agent_created: true\nversion: " + new, 1)
+        txt = re.sub(r"^([ \t]*)agent_created: true$",
+                     lambda m: m[0] + "\n" + m[1] + "version: " + new,
+                     txt, count=1, flags=re.M)
     open(p, "w", encoding="utf-8").write(txt)
     ok("版本号 -> %s" % new)
     return new
@@ -171,7 +172,7 @@ def bump_version(new):
 
 def cur_version():
     txt = open(os.path.join(ROOT, "SKILL.md"), encoding="utf-8").read()
-    m = re.search(r"^version:\s*(\S+)", txt, re.M)
+    m = re.search(r"^[ \t]*version:[ \t]*(\S+)", txt, re.M)
     return m.group(1).strip() if m else "0.0.0"
 
 
@@ -182,7 +183,7 @@ def do_package(ver=None):
         p = os.path.join(ROOT, "SKILL.md")
         orig = open(p, encoding="utf-8").read()
         try:
-            txt = re.sub(r"^version:.*$", "version: " + ver, orig,
+            txt = re.sub(r"^([ \t]*version:).*$", lambda m: m[1] + " " + ver, orig,
                          count=1, flags=re.M)
             open(p, "w", encoding="utf-8").write(txt)
             code, out = sh([sys.executable,

@@ -126,7 +126,7 @@ def main():
     skill_md = os.path.join(ROOT, "SKILL.md")
     if os.path.exists(skill_md):
         import re
-        m = re.search(r"^version:\s*(\S+)", open(skill_md, encoding="utf-8").read(), re.M)
+        m = re.search(r"^[ \t]*version:[ \t]*(\S+)", open(skill_md, encoding="utf-8").read(), re.M)
         if m:
             ver = m.group(1)
     r = subprocess.run(["git", "tag", "-f", "v" + ver], cwd=ROOT, capture_output=True, env=env)

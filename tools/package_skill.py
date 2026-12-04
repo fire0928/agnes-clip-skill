@@ -61,7 +61,7 @@ def version():
     """从 SKILL.md 里读 version 字段，读不到就用 mtime。"""
     try:
         txt = open(os.path.join(ROOT, "SKILL.md"), encoding="utf-8").read()
-        m = re.search(r"^version:\s*(\S+)", txt, re.M)
+        m = re.search(r"^[ \t]*version:[ \t]*(\S+)", txt, re.M)
         if m:
             return m.group(1).strip()
     except Exception:

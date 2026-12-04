@@ -17,7 +17,8 @@ ffmpeg 未装时自动尝试 imageio-ffmpeg 提供的静态二进制。
   ac.py episode-new <第1集目录> --name ep02 --title "第二集"
   ac.py prop-gen <dir> --name sword [--desc "..."] [--force]
   ac.py scene-gen <dir> [--force]
-  ac.py frame <dir> [--only S01] [--force] [--dry-run]
+  ac.py frame <dir> [--only S01] [--force] [--dry-run | --plan plan.json]
+  ac.py frame-import <dir> S01 <image> [--force]
   ac.py video <dir> [--only S01] [--wait] [--force] [--allow-paid]
   ac.py fetch <dir>
   ac.py recall <dir> --from <旧集> --shot S03
@@ -653,9 +654,12 @@ def ff_run(exe, args, check=True, cwd=None, timeout=None):
     return p
 
 
-def ff_crop_to(w, h, src, dst, exe):
+def ff_crop_to(w, h, src, dst, exe, single_frame=False):
     vf = ("scale=%d:%d:force_original_aspect_ratio=increase,crop=%d:%d,setsar=1" % (w, h, w, h))
-    ff_run(exe, ["-y", "-loglevel", "error", "-i", src, "-vf", vf, "-q:v", "2", dst])
+    args = ["-y", "-loglevel", "error", "-i", src, "-vf", vf, "-q:v", "2"]
+    if single_frame:
+        args.extend(["-frames:v", "1"])
+    ff_run(exe, args + [dst])
 
 
 def ff_duration(path, exe):
@@ -4482,7 +4486,7 @@ def _human_cast_clause(shot, chars):
             % "; ".join(parts))
 
 
-def _frame_for_shot(cfg, paths, shot, exe, chars=None, dry=False, chain_in=None):
+def _frame_for_shot(cfg, paths, shot, exe, chars=None, dry=False, chain_in=None, plan=False):
     """生成一镜首帧。
 
     chain_in：上一镜视频的尾帧截图路径（link="prev-ref" 专用）。
@@ -4496,13 +4500,18 @@ def _frame_for_shot(cfg, paths, shot, exe, chars=None, dry=False, chain_in=None)
     cdir = char_dir(paths, cname)
     face_ref = os.path.join(cdir, "face_ref.jpg")
     source = os.path.join(cdir, "source.jpg")
+    ratio = cfg["agnes"].get("aspect_ratio") or "9:16"
 
     if fmode == "plate":
         # 空镜（无人物）：直接用场景板裁切当首帧
         plate = plate_for(paths, shot, ignore_skip=True)
         if not plate:
             die("%s 的 frame.mode=plate 但没有场景板（先跑 scene-gen）" % sid)
-        w, h = RATIO_SIZE.get(cfg["agnes"].get("aspect_ratio", "9:16"), (720, 1280))
+        if plan or dry:
+            if dry:
+                info("%s 首帧预览：使用场景板 %s" % (sid, plate))
+            return {"id": sid, "action": "plate", "source": plate}
+        w, h = RATIO_SIZE.get(ratio, (720, 1280))
         if exe:
             ff_crop_to(w, h, plate, out, exe)
         else:
@@ -4514,7 +4523,13 @@ def _frame_for_shot(cfg, paths, shot, exe, chars=None, dry=False, chain_in=None)
         die("找不到角色 %s 的 face_ref.jpg，先运行 char-gen / char-add" % cname)
 
     if fmode == "source":
-        w, h = RATIO_SIZE.get(cfg["agnes"].get("aspect_ratio", "9:16"), (720, 1280))
+        if plan or dry:
+            if not os.path.isfile(source):
+                die("找不到角色 %s 的 source.jpg" % cname)
+            if dry:
+                info("%s 首帧预览：使用角色原图 %s" % (sid, source))
+            return {"id": sid, "action": "source", "source": source}
+        w, h = RATIO_SIZE.get(ratio, (720, 1280))
         if exe:
             ff_crop_to(w, h, source, out, exe)
             info("%s 首帧 = 角色原图裁切" % sid)
@@ -4765,6 +4780,10 @@ def _frame_for_shot(cfg, paths, shot, exe, chars=None, dry=False, chain_in=None)
     elif chain_in:
         warn("%s 的尾帧参考图不存在（%s），退回普通多参考图出首帧" % (sid, chain_in))
 
+    if plan:
+        return {"id": sid, "action": "generate", "prompt": prompt,
+                "references": refs, "aspect_ratio": ratio}
+
     if dry:
         print("\n===== %s 首帧最终提示词（%d 字）=====" % (sid, len(prompt)))
         print(prompt)
@@ -4792,9 +4811,9 @@ def _frame_for_shot(cfg, paths, shot, exe, chars=None, dry=False, chain_in=None)
     return out
 
 
-def do_frames(cfg, paths, only=None, force=False, dry=False):
-    exe = have_ffmpeg(cfg)
-    if not exe:
+def do_frames(cfg, paths, only=None, force=False, dry=False, plan=False, tail_reference=None):
+    exe = None if plan or dry else have_ffmpeg(cfg)
+    if not exe and not (plan or dry):
         warn("未找到 ffmpeg：首帧不做裁切；assemble 阶段仍需要 ffmpeg")
     story = load_json(paths["shots"])
     shots = story["shots"]
@@ -4803,7 +4822,8 @@ def do_frames(cfg, paths, only=None, force=False, dry=False):
     chars = {c.get("name"): c for c in (story.get("characters") or [])}
     only_set = set(only.split(",")) if only else None
     queue = []
-    for shot in shots:
+    planned = []
+    for i, shot in enumerate(shots):
         if only_set and shot["id"] not in only_set:
             continue
         if shot.get("reuse"):
@@ -4813,21 +4833,36 @@ def do_frames(cfg, paths, only=None, force=False, dry=False):
         if os.path.exists(target) and not force:
             info("%s 跳过：首帧已存在（--force 覆盖）" % shot["id"])
             continue
-        if (shot.get("link") or "").strip().lower() in ("prev", "tail", "prev-tail", "prev_tail"):
-            i = shots.index(shot)
+        link = (shot.get("link") or "").strip().lower()
+        if link in ("prev", "tail", "prev-tail", "prev_tail"):
             prev_clip = os.path.join(paths["clips"], shots[i - 1]["id"] + ".mp4") if i > 0 else ""
+            if plan or dry:
+                if dry:
+                    info("%s 首帧预览：使用上一镜视频尾帧" % shot["id"])
+                if plan:
+                    planned.append({"id": shot["id"], "action": "tail", "previous_clip": prev_clip})
+                continue
             if prev_clip and os.path.exists(prev_clip) and exe:
                 extract_tail_frame(prev_clip, target, exe)
                 info("%s 首帧 = %s 尾帧（接力）" % (shot["id"], os.path.basename(prev_clip)))
                 continue
             info("%s 接力镜头：上一镜还没出片，等视频阶段自动取尾帧" % shot["id"])
             continue
-        if (shot.get("link") or "").strip().lower() == LINK_REF_WORD:
+        if link == LINK_REF_WORD and not plan:
             # 先按常规多参考图出一张「官方首帧」（也是 tail_frame 的落点、接力失败时的兜底）。
             # 视频提交前会用上一镜尾帧再叠一张参考图重出一次，见 _regen_frame_from_tail。
             info("%s 先出常规首帧；视频阶段会用上一镜尾帧 + 角色脸 + 场景板重新接力出图"
                  % shot["id"])
-        queue.append(shot)
+        if plan:
+            if tail_reference and link != LINK_REF_WORD:
+                die("--tail-reference 仅用于 link=prev-ref 的镜头")
+            planned.append(_frame_for_shot(cfg, paths, shot, exe, chars,
+                                          chain_in=tail_reference, plan=True))
+        else:
+            queue.append(shot)
+
+    if plan:
+        return planned
 
     # 🔴 并发首帧（2026-11-12）：串行实测 10 分钟一张，20 张首帧要三个多小时。
     #    首帧出图是纯函数（读参考图 → 出一张 → 落盘），没有跨镜状态，可以直接并发。
@@ -4864,7 +4899,58 @@ def do_frames(cfg, paths, only=None, force=False, dry=False):
 
 def cmd_frame(args):
     cfg, paths = load_project(args.dir)
-    do_frames(cfg, paths, args.only, args.force, dry=getattr(args, "dry_run", False))
+    tail_reference = args.tail_reference
+    if tail_reference:
+        if not args.plan or not args.only or "," in args.only:
+            die("--tail-reference 需要 --plan 与单镜 --only")
+        tail_reference = os.path.abspath(tail_reference)
+        if not os.path.isfile(tail_reference):
+            die("找不到尾帧参考图：" + tail_reference)
+    if args.plan:
+        plan = do_frames(cfg, paths, args.only, args.force, plan=True, tail_reference=tail_reference)
+        if tail_reference and (len(plan) != 1 or plan[0]["action"] != "generate"):
+            die("没有待生成的 prev-ref 镜头；已有首帧时加 --force")
+        save_json(args.plan, plan)
+    else:
+        do_frames(cfg, paths, args.only, args.force, dry=args.dry_run)
+
+
+def cmd_frame_import(args):
+    cfg, paths = load_project(args.dir)
+    sid = args.shot
+    if not re.fullmatch(r"[A-Za-z0-9][A-Za-z0-9_-]*", sid):
+        die("无效的镜头 ID：" + sid)
+    story = load_json(paths["shots"])
+    if not any(s.get("id") == sid and not s.get("reuse") for s in story["shots"]):
+        die("找不到可导入首帧的镜头：" + sid)
+    source = os.path.abspath(args.image)
+    if not os.path.isfile(source):
+        die("找不到首帧图片：" + source)
+    target = os.path.join(paths["frames"], sid + ".jpg")
+    if os.path.exists(target) and not args.force:
+        die("首帧已存在，如需覆盖请加 --force：" + target)
+    exe = have_ffmpeg(cfg)
+    if not exe:
+        die("导入首帧需要 ffmpeg，请配置其路径或安装 imageio-ffmpeg")
+    w, h = RATIO_SIZE.get(cfg["agnes"].get("aspect_ratio"), (720, 1280))
+    os.makedirs(paths["frames"], exist_ok=True)
+    fd, tmp = tempfile.mkstemp(dir=paths["frames"], prefix=".frame_", suffix=".jpg")
+    os.close(fd)
+    try:
+        ff_crop_to(w, h, source, tmp, exe, single_frame=True)
+        if not os.path.getsize(tmp):
+            die("图片未能解码：" + source)
+        if args.force:
+            os.replace(tmp, target)
+        else:
+            try:
+                os.link(tmp, target)
+            except FileExistsError:
+                die("首帧已存在，如需覆盖请加 --force：" + target)
+    finally:
+        if os.path.exists(tmp):
+            os.remove(tmp)
+    info("%s 首帧 -> %s" % (sid, target))
 
 
 # ----------------------------------------------------------------------------- video
@@ -4990,7 +5076,8 @@ def _submit_one(cfg, task, force_tier=None, force_max_attempts=None):
             "tier": d.get("_tier")}
 
 
-def do_videos(cfg, paths, only=None, force=False, wait=False, allow_partial=False):
+def do_videos(cfg, paths, only=None, force=False, wait=False, allow_partial=False,
+              prepared_frames=False):
     require_video_agnes_creds(cfg)
     a = cfg["agnes"]
     story = load_json(paths["shots"])
@@ -5088,7 +5175,7 @@ def do_videos(cfg, paths, only=None, force=False, wait=False, allow_partial=Fals
             if lock:
                 prompt += " " + lock
         link = (shot.get("link") or "").strip().lower()
-        chain_ref = (link == LINK_REF_WORD)
+        chain_ref = (link == LINK_REF_WORD and not prepared_frames)
         prev_clip = None
         # prev-ref 也要串行等上一镜出片：尾帧是它的第一张输入图。
         if (link in ("prev", "tail", "prev-tail", "prev_tail") or chain_ref) and idx > 0:
@@ -5515,7 +5602,7 @@ def cmd_video(args):
         # 本次任务临时放行付费档（不写回全局配置）
         cfg.setdefault("video", {})["paid_requires_confirm"] = False
         info("已放行付费档（仅本次任务）")
-    do_videos(cfg, paths, args.only, args.force, args.wait)
+    do_videos(cfg, paths, args.only, args.force, args.wait, prepared_frames=args.prepared_frames)
 
 
 # ----------------------------------------------------------------------------- recall (复用旧集当回忆)
@@ -10840,8 +10927,18 @@ def main():
     p.add_argument("dir")
     p.add_argument("--only", default=None)
     p.add_argument("--force", action="store_true")
-    p.add_argument("--dry-run", action="store_true", help="只打印最终提示词与参考图，不调用生图")
+    preview = p.add_mutually_exclusive_group()
+    preview.add_argument("--dry-run", action="store_true", help="预览首帧，无生图或素材写入")
+    preview.add_argument("--plan", metavar="JSON", help="导出首帧提示词和有序参考图到 JSON，供 Codex 生图")
+    p.add_argument("--tail-reference", metavar="IMAGE", help="在单镜 prev-ref 计划末尾附加上一镜尾帧")
     p.set_defaults(func=cmd_frame)
+
+    p = sub.add_parser("frame-import", help="把生成的图片导入为指定镜头的 JPEG 首帧")
+    p.add_argument("dir")
+    p.add_argument("shot")
+    p.add_argument("image")
+    p.add_argument("--force", action="store_true")
+    p.set_defaults(func=cmd_frame_import)
 
     p = sub.add_parser("video", help="提交 Agnes 视频任务")
     p.add_argument("dir")
@@ -10850,6 +10947,8 @@ def main():
     p.add_argument("--force", action="store_true")
     p.add_argument("--allow-paid", action="store_true",
                    help="本次任务允许在免费通道排不上时用付费档（默认要人工确认）")
+    p.add_argument("--prepared-frames", action="store_true",
+                   help="prev-ref 镜头使用已经准备好的首帧，不在提交前重新调用生图接口")
     p.set_defaults(func=cmd_video)
 
     p = sub.add_parser("fetch", help="续查已提交任务并下载（读 clips/_pending.json）")

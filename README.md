@@ -1,10 +1,12 @@
 # Agnes Clip · 一句话到成片
 
+Codex 用户可用 `$agnes-clip` 启动，并按 [Codex 内置 GPT Image 首帧流程](references/codex_frames.md) 逐镜生成和导入首帧。
+
 把「一句话创意」变成一条**有场景、有对白、会说话**的竖屏短剧。
 
 视频走云端算力，不占本地显卡。**全程不需要你手动切流程**，但每一步都留了验收门 —— 出问题能立刻定位到是哪一环。
 
-> 当前版本 **v2.2.0**：视频通道新增火山引擎 Ark · Seedance 2.5/2.0/mini/fast（4 档，单账号 1 并发），与 Agnes 并列走同一份 `video.tiers`；档里写 `provider:"ark"` 即自动路由，提交走 `POST /contents/generations/tasks`，轮询走 `GET .../tasks/{id}`。Seedance 2.5 支持 4–30s、带同步环境音、首帧强制 `ratio:"adaptive"`、**禁 seed**。配置界面「生视频」TAB 加 Ark 预设与分辨率/音频/水印字段。完整文档：`providers/ark_seedance.md`。
+> 当前版本 **v2.2.2**。Codex 使用内置 GPT Image 生成首帧，支持按镜导入和断点续跑。
 
 ---
 
@@ -489,6 +491,12 @@ agnes-clip-平哥分享版/
 ```
 
 ## 版本记录
+
+### v2.2.2（2026-12-04） · Codex 内置 GPT Image 首帧
+
+- Codex 复用原有的分镜提示词和参考图顺序，通过内置 GPT Image 逐镜生成首帧。
+- 新增首帧计划导出和 JPEG 导入，支持单镜重做、覆盖保护和断点续跑。
+- 视频可直接使用已准备好的首帧。首帧试跑只读取素材。
 
 ### v2.2.1（2026-11-17）—— 长镜头节奏阈值 + 真人剧硬门槛 + 档级配置修复
 

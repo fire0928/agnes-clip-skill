@@ -1,17 +1,25 @@
 ---
 name: agnes-clip
-display_name: 一句话成片
-display_name_en: One-Line to Clip
-description: 用 Agnes 云端算力全自动做竖屏短剧/长视频——一句话创意 → 编剧（场景/动作/微表情/对白/口型）→ 分镜表 → 角色定妆图 → 道具图 → 场景板 → 逐镜首帧 → 批量提交 agnes-video-2.5-flash 出视频 → 质检 → 配乐/音效/转场/逐句字幕 → 拼成一条完整成片。含 15 阶段完整作业流程（references/full_pipeline.md）与多集共享角色库（同一系列第 2、3 集复用同一张脸，不重新生成）。当用户要用 Agnes 生成视频、要"从剧本到成片全自动"、要写有对白会说话的短剧、要锁住人物脸做多镜头连续剧/系列剧、要批量提交视频任务、问"这个 skill 怎么用/怎么配置/怎么启动/装完怎么跑"、要打开配置界面配出图或视频的端点和 Key、要给项目切换出图通道（Agnes / GPT Image / 自定义 OpenAI 兼容）时使用。模型：agnes-video-2.5-flash（视频）+ agnes-image-2.5-flash（图片）+ agnes-2.5-flash（编剧）。v2.2.0 起视频通道支持双 provider：Agnes（多档并发 3/10/50）+ 火山引擎 Ark·Seedance 2.5/2.0/mini/fast（单账号 1 并发硬约束，支持 4–30s、带同步环境音、首帧强制 adaptive）。配乐两条通道可选：本地 ComfyUI（MiniMax Music3）或火山引擎 AI 音乐生成（豆包音乐模型，无显卡也能跑，0.002 元/秒）。
-description_zh: 一句话创意自动做成有对白、会说话的竖屏短剧。全流程 15 步：写剧本、分镜、角色定妆、场景板、逐镜首帧、批量出视频、配乐音效字幕、合成成片，人脸全程锁死不怕换脸。视频走云端算力，不占本地显卡。适合做催泪短剧、漫剧、系列连续剧，也支持同系列多集复用同一张脸。
-description_en: Turn a one-line idea into a vertical short drama with real dialogue. A 15-stage pipeline handles scripting, storyboarding, character sheets, scene boards, first frames, batch video generation, music, sound effects, subtitles and final cut — with character faces locked across every shot so nobody switches faces mid-story. Video runs on cloud GPUs, so no local hardware needed. Great for tearjerkers, anime shorts and serialized episodes that reuse the same face across episodes.
-agent_created: true
-version: 2.2.1
+description: 把创意或剧本做成多镜头短剧，支持分镜、角色和场景资产、逐镜首帧、Agnes 或 Ark·Seedance 视频、配乐字幕与合成。用户要求做短剧、续作、生成视频首帧或管理 Agnes Clip 项目时使用。Codex 新生成的首帧使用内置 GPT Image。
+metadata:
+  display_name: 一句话成片
+  display_name_en: One-Line to Clip
+  description_zh: 一句话创意自动做成有对白、会说话的竖屏短剧。全流程 15 步：写剧本、分镜、角色定妆、场景板、逐镜首帧、批量出视频、配乐音效字幕、合成成片，人脸全程锁死不怕换脸。视频走云端算力，不占本地显卡。适合做催泪短剧、漫剧、系列连续剧，也支持同系列多集复用同一张脸。
+  description_en: Turn a one-line idea into a vertical short drama with real dialogue. A 15-stage pipeline handles scripting, storyboarding, character sheets, scene boards, first frames, batch video generation, music, sound effects, subtitles and final cut — with character faces locked across every shot so nobody switches faces mid-story. Video runs on cloud GPUs, so no local hardware needed. Great for tearjerkers, anime shorts and serialized episodes that reuse the same face across episodes.
+  agent_created: true
+  version: 2.2.2
 ---
 
 # Agnes Clip · 一句话成片
 
-## 装完怎么跑（用户第一次用，先看这段）
+## Codex 工作流
+
+在 Codex 中可用 $agnes-clip 开始。根据用户提供的创意、剧本或现有项目接着做，使用本技能目录下的 scripts/ac.py。写剧本与镜头表可用当前会话模型。WorkBuddy 快捷指令和逐项配置向导按实际需要使用。视频和其他云端通道分别检查各自的配置。
+
+**逐镜首帧交给 Codex 内置 GPT Image。** 使用 [Codex 首帧流程](references/codex_frames.md) 导出提示词和参考图、实际调用内置生图、导入 JPEG，再通过 video --prepared-frames 提交视频。文中其余直接调用 frame、auto 或控制台「首帧」的示例走原有脚本生图通道。在 Codex 会话执行到首帧时，以这条工作流为准。
+
+
+## WorkBuddy 安装与启动
 
 **别一上来就 `auto`。** 正确顺序是三步：
 

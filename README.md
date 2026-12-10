@@ -1,4 +1,16 @@
-# Agnes Clip · 一句话到成片
+> # ⚠️ 本仓库已停止更新（2026-12-10）
+>
+> 本产品已品牌升级为 **Ailike Video Clip**，开发维护全部迁移到新仓库：
+>
+> ## 👉 https://github.com/fire0928/Ailike-video-clip
+>
+> - 新仓库包含全部最新功能（多模型提示词方言、45 秒长镜头、特惠中转通道等）
+> - 本仓库不再接受更新，请前往新仓库 clone / 提 issue / 看文档
+> - skill 的技术调用名 `agnes-clip` 保持不变，已有用户升级时直接指向新仓库即可
+
+---
+
+# Agnes Clip · 一句话到成片（旧版存档）
 
 Codex 用户可用 `$agnes-clip` 启动，并按 [Codex 内置 GPT Image 首帧流程](references/codex_frames.md) 逐镜生成和导入首帧。
 
